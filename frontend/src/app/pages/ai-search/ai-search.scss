@@ -1,0 +1,21 @@
+.chat-page {
+  height: calc(100vh - 32px);
+}
+
+.chat-area {
+  background: #f8f9fa;
+  min-height: 200px;
+}
+
+.empty-icon {
+  font-size: 2rem;
+}
+
+.message-bubble {
+  max-width: 75%;
+  word-break: break-word;
+}
+
+.chat-input {
+  resize: none;
+}

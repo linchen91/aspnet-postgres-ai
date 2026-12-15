@@ -1,0 +1,50 @@
+<div class="container-fluid p-3">
+  <h3 class="mb-3">Data Analysis</h3>
+
+  <p class="text-muted small">
+    Upload a data file and get an AI-generated chart and analysis report. Large files can take a minute.
+  </p>
+
+  <div class="d-flex gap-2 align-items-center mb-3 flex-wrap">
+    <input
+      type="file"
+      class="form-control file-input"
+      [accept]="accept"
+      [disabled]="loading()"
+      (change)="onFileChange($event)"
+    />
+    <button type="button" [class]="buttonClass('normal')" [disabled]="loading() || !file()" (click)="analyze(false)">
+      {{ loading() && !deepLoading() ? 'Analyzing...' : 'Analyze' }}
+    </button>
+    <button type="button" [class]="buttonClass('deep')" [disabled]="loading() || !file()" (click)="analyze(true)">
+      {{ loading() && deepLoading() ? 'Deep analyzing...' : 'Deep Analyze' }}
+    </button>
+    @if (file() && !loading()) {
+      <button type="button" class="btn btn-outline-secondary" (click)="clear()">Clear</button>
+    }
+  </div>
+
+  @if (error()) {
+    <div class="alert alert-danger py-2">{{ error() }}</div>
+  }
+
+  @if (loading()) {
+    <div class="border rounded p-5 text-center text-muted placeholder-box">
+      <div class="placeholder-icon">&#x1F9EA;</div>
+      <div class="mt-2">
+        {{ deepLoading() ? 'Deep analyzing' : 'Analyzing' }} "{{ file()?.name }}" ... please wait
+      </div>
+    </div>
+  }
+
+  @if (!loading() && !reportHtml() && !error()) {
+    <div class="border rounded p-5 text-center text-muted placeholder-box">
+      <div class="placeholder-icon">&#x1F4CA;</div>
+      <div class="mt-2">Upload a file to generate a chart and analysis report</div>
+    </div>
+  }
+
+  @if (!loading() && reportHtml()) {
+    <iframe title="Data Analysis Report" class="report-frame" [srcdoc]="reportHtml()"></iframe>
+  }
+</div>

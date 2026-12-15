@@ -1,0 +1,17 @@
+<button type="button" class="btn btn-dark" [disabled]="loading()" (click)="generate()">
+  {{ loading() ? 'Generating Summary...' : 'Generate AI Summary' }}
+</button>
+
+@if (showModal()) {
+  <div class="modal show d-block modal-backdrop-custom" tabindex="-1" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">AI Summary</h5>
+          <button type="button" class="btn-close" aria-label="Close" (click)="close()"></button>
+        </div>
+        <div class="modal-body summary-body">{{ content() }}</div>
+      </div>
+    </div>
+  </div>
+}

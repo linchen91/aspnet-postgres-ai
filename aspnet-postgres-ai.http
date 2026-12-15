@@ -1,0 +1,73 @@
+@host = http://localhost:5099
+@token = paste-a-jwt-from-the-token-request-here
+
+### Log in (returns accessToken; copy it into @token above)
+POST {{host}}/api/auth/token
+Content-Type: application/json
+
+{
+  "account": "admin",
+  "pwd": "admin123"
+}
+
+### Current user
+GET {{host}}/api/auth/me
+Authorization: Bearer {{token}}
+
+### Devices (optionally filter by role via ?userAccount=)
+GET {{host}}/api/devices
+Authorization: Bearer {{token}}
+
+### Live Bavaria traffic news (public)
+GET {{host}}/api/news
+
+### Force-refresh the traffic news cache (public)
+GET {{host}}/api/news?force=true
+
+### AI search (LLM + Tavily, BR.de feed for Bavaria traffic questions)
+POST {{host}}/api/ai/search
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "query": "What are the latest trends in AI?"
+}
+
+### Deterministic device summary
+POST {{host}}/api/ai/summary
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "stats": {
+    "deviceCounts": 5,
+    "activeCount": 3,
+    "offlineCount": 1,
+    "errorCount": 1
+  }
+}
+
+### Data analysis (multipart upload; also available at /api/ai/data/deep)
+POST {{host}}/api/ai/data
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="sales.csv"
+Content-Type: text/csv
+
+Month,Region,Sales,Profit
+January,North,120.5,25.1
+February,South,135.0,30.4
+March,East,128.75,27.9
+--WebAppBoundary--
+
+### Traffic vehicle detection (YOLOv8 via ai/traffic_detect.py)
+POST {{host}}/api/ai/traffic/cars
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "url": "https://ultralytics.com/images/bus.jpg",
+  "conf": 0.25
+}

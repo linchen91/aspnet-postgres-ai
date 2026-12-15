@@ -1,0 +1,99 @@
+<div class="container-fluid p-3">
+  <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+      <h3 class="m-0">Traffic News</h3>
+      @if (summary()) {
+        <small class="text-muted">{{ summary() }}</small>
+      }
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      @if (timestamp()) {
+        <small class="text-muted">Updated: {{ timestamp() }}</small>
+      }
+      <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="loading()" (click)="fetchNews(true)">
+        {{ loading() ? 'Loading...' : 'Refresh' }}
+      </button>
+    </div>
+  </div>
+
+  @if (categories().length > 0) {
+    <div class="mb-3">
+      <select
+        class="form-select form-select-sm w-auto"
+        [ngModel]="filterCategory()"
+        (ngModelChange)="filterCategory.set($event)"
+      >
+        <option value="all">All Categories</option>
+        @for (category of categories(); track category.id) {
+          <option [value]="category.id">{{ category.label }}</option>
+        }
+      </select>
+    </div>
+  }
+
+  @if (error()) {
+    <div class="alert alert-danger py-2">{{ error() }}</div>
+  }
+
+  <div class="table-responsive">
+    <table class="table table-bordered table-hover table-sm align-middle">
+      <thead class="table-light">
+        <tr>
+          <th class="col-category">Category</th>
+          <th class="col-headline">Headline</th>
+          <th>Description</th>
+          <th class="col-time">Time</th>
+          <th class="col-status">Status</th>
+          <th class="col-dir">Both Dir.</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (message of filtered(); track message.id) {
+          <tr>
+            <td><small>{{ message.category }}</small></td>
+            <td>
+              @if (hasCoords(message)) {
+                <button
+                  type="button"
+                  class="btn btn-link btn-sm p-0 text-decoration-none"
+                  [title]="message.lat + ', ' + message.lon"
+                  (click)="openMap(message)"
+                >
+                  {{ message.headline }} <small class="text-muted">&#x1f4cd;</small>
+                </button>
+              } @else {
+                {{ message.headline }}
+              }
+            </td>
+            <td><small>{{ message.description }}</small></td>
+            <td class="text-nowrap">{{ message.time }}</td>
+            <td><span [class]="'badge ' + badge(message).className">{{ badge(message).label }}</span></td>
+            <td class="text-center">{{ message.both_directions ? '✓' : '' }}</td>
+          </tr>
+        } @empty {
+          @if (!loading()) {
+            <tr>
+              <td colspan="6" class="text-center text-muted py-4">No traffic messages</td>
+            </tr>
+          }
+        }
+      </tbody>
+    </table>
+  </div>
+
+  @if (showMap()) {
+    <div class="modal show d-block modal-backdrop-custom" tabindex="-1" role="dialog" aria-modal="true">
+      <div class="modal-dialog modal-xl modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">{{ selected()?.headline || 'Location' }}</h5>
+            <button type="button" class="btn-close" aria-label="Close" (click)="closeMap()"></button>
+          </div>
+          <div class="modal-body p-0">
+            <div #newsMap class="news-map"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+</div>

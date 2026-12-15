@@ -1,0 +1,65 @@
+<div class="container-fluid p-3 d-flex flex-column chat-page">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h3 class="m-0">Search Assistant</h3>
+    <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="loading()" (click)="clear()">
+      Clear Chat
+    </button>
+  </div>
+
+  <p class="text-muted mb-3 small">
+    AI-powered search. Ask any question and get an answer from the configured language model provider.
+  </p>
+
+  <div class="flex-grow-1 overflow-auto border rounded p-3 mb-3 chat-area">
+    @if (messages().length === 0) {
+      <div class="text-center text-muted py-5">
+        <div class="empty-icon">&#x1F50D;</div>
+        <div class="mt-2">Ask a question to start searching</div>
+        <div class="mt-1 small">Try: "What are the latest trends in AI?" or "How does YOLOv8 work?"</div>
+      </div>
+    }
+
+    @for (message of messages(); track $index) {
+      <div class="d-flex mb-3" [class.justify-content-end]="message.role === 'user'" [class.justify-content-start]="message.role === 'assistant'">
+        @if (message.isHtml) {
+          <div class="rounded p-3 bg-white border chat-answer message-bubble" [innerHTML]="message.safe"></div>
+        } @else {
+          <div
+            class="rounded p-3 message-bubble"
+            [class.bg-primary]="message.role === 'user'"
+            [class.text-white]="message.role === 'user'"
+            [class.bg-white]="message.role === 'assistant'"
+            [class.border]="message.role === 'assistant'"
+          >
+            {{ message.content }}
+          </div>
+        }
+      </div>
+    }
+
+    @if (loading()) {
+      <div class="d-flex justify-content-start mb-3">
+        <div class="bg-white border rounded p-3">
+          <span class="text-muted">Searching...</span>
+        </div>
+      </div>
+    }
+
+    <div #chatEnd></div>
+  </div>
+
+  <form class="d-flex gap-2" (ngSubmit)="submit()">
+    <textarea
+      name="query"
+      class="form-control chat-input"
+      placeholder="Type your question here..."
+      rows="1"
+      [(ngModel)]="query"
+      (keydown)="onKeyDown($event)"
+      [disabled]="loading()"
+    ></textarea>
+    <button type="submit" class="btn btn-primary px-4" [disabled]="loading() || !query.trim()">
+      {{ loading() ? 'Searching...' : 'Search' }}
+    </button>
+  </form>
+</div>

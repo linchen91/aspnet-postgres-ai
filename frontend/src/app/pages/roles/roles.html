@@ -1,0 +1,71 @@
+<div class="container-fluid mt-2">
+  <div class="card p-3 mb-4">
+    <h4>{{ form.id ? 'Edit Role' : 'Add Role' }}</h4>
+
+    @if (error()) {
+      <div class="alert alert-danger py-2">{{ error() }}</div>
+    }
+
+    <div class="row g-3">
+      <div class="col-md-6">
+        <label class="form-label" for="role-name">Role Name</label>
+        <input id="role-name" name="name" class="form-control" [(ngModel)]="form.name" />
+      </div>
+      <div class="col-md-12">
+        <label class="form-label" for="role-devices">Relate Devices (multiple)</label>
+        <select
+          id="role-devices"
+          name="devices"
+          class="form-select"
+          multiple
+          size="5"
+          [(ngModel)]="form.deviceIds"
+        >
+          @for (device of devices(); track device.id) {
+            <option [ngValue]="device.id">{{ device.name || device.code }} ({{ device.code }})</option>
+          }
+        </select>
+      </div>
+    </div>
+
+    <div class="mt-3">
+      <button type="button" class="btn btn-primary" (click)="submit()">
+        {{ form.id ? 'Update Role' : 'Add Role' }}
+      </button>
+    </div>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table table-bordered">
+      <thead class="table-light">
+        <tr>
+          <th>Role Name</th>
+          <th>Relate Devices</th>
+          <th>Operate</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (role of roles(); track role.id) {
+          <tr>
+            <td>{{ role.name }}</td>
+            <td>
+              @if (deviceNames(role); as names) {
+                {{ names }}
+              } @else {
+                <span class="text-muted">Empty</span>
+              }
+            </td>
+            <td class="text-nowrap">
+              <button type="button" class="btn btn-sm btn-secondary me-2" (click)="edit(role)">Edit</button>
+              <button type="button" class="btn btn-sm btn-danger" (click)="remove(role)">Delete</button>
+            </td>
+          </tr>
+        } @empty {
+          <tr>
+            <td colspan="3" class="text-center text-muted py-3">No roles</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</div>

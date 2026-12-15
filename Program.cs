@@ -1,0 +1,159 @@
+using aspnet_postgres_ai.Models;
+using aspnet_postgres_ai.Services;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Data-analysis uploads are capped at 50 MB by the service, so allow a little
+// headroom over Kestrel's 30 MB default request body limit.
+builder.WebHost.ConfigureKestrel(options =>
+    options.Limits.MaxRequestBodySize = 60L * 1024 * 1024);
+
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
+    options.MultipartBodyLengthLimit = 60L * 1024 * 1024);
+
+builder.Services.AddDbContext<DZServiceDBContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
+
+// Add services to the container.
+
+builder.Services.AddControllers();
+// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
+builder.Services.AddEndpointsApiExplorer();
+
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("Frontend", policy =>
+        policy.WithOrigins(
+                "http://localhost:4200",
+                "http://127.0.0.1:4200")
+            .AllowAnyHeader()
+            .AllowAnyMethod()
+            .AllowCredentials());
+});
+
+var jwtSettings = builder.Configuration.GetSection("JwtSettings");
+var secretKey = jwtSettings["SecretKey"];
+var issuer = jwtSettings["Issuer"];
+var audience = jwtSettings["Audience"];
+
+var key = new SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(
+    secretKey ?? throw new InvalidOperationException("Missing JwtSettings:SecretKey configuration value")));
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        if (builder.Environment.IsDevelopment())
+        {
+            // Surface the IdentityModel reason (e.g. IDX10223: token expired)
+            // in the WWW-Authenticate header when a token is rejected.
+            options.IncludeErrorDetails = true;
+        }
+
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            ValidIssuer = issuer,
+            ValidAudience = audience,
+            IssuerSigningKey = key
+        };
+    });
+
+builder.Services.AddAuthorization();
+
+// Traffic news provider (BR.de feed) with a two-minute in-memory cache.
+builder.Services.AddHttpClient(NewsService.HttpClientName, client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(20);
+});
+builder.Services.AddSingleton<NewsService>();
+
+// LLM (OpenAI-compatible) and web-search clients for the AI search pipeline.
+builder.Services.AddHttpClient(LlmService.HttpClientName, client =>
+{
+    // Data-analysis narratives can take several minutes on slow providers; the
+    // service applies its own per-request timeout on top of this.
+    client.Timeout = TimeSpan.FromSeconds(300);
+});
+builder.Services.AddHttpClient(AiSearchService.HttpClientName, client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(50);
+});
+builder.Services.AddSingleton<LlmService>();
+builder.Services.AddSingleton<AiSearchService>();
+builder.Services.AddSingleton<AiSummaryService>();
+builder.Services.AddSingleton<DataAnalysisService>();
+builder.Services.AddSingleton<TrafficService>();
+
+builder.Services.AddSwaggerGen(c =>
+{
+    c.SwaggerDoc("v1", new OpenApiInfo { Title = "aspnet-postgres-ai API", Version = "v1" });
+
+    c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Type = SecuritySchemeType.Http,
+        Scheme = "Bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Description = "Enter 'Bearer' [space] and then your valid token in the text input below."
+    });
+
+    c.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+    {
+        {
+            new OpenApiSecuritySchemeReference("Bearer", document),
+            new List<string>()
+        }
+    });
+});
+
+var app = builder.Build();
+
+// Create the database schema and starter data on first run (no EF migrations in
+// this project). If PostgreSQL is unreachable we keep the API up so the frontend
+// can still show a useful connection error instead of the process exiting.
+using (var scope = app.Services.CreateScope())
+{
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    try
+    {
+        var db = scope.ServiceProvider.GetRequiredService<DZServiceDBContext>();
+        db.Database.EnsureCreated();
+        SeedData.EnsurePostgresSchema(db);
+        SeedData.EnsureSeeded(db);
+    }
+    catch (Exception ex)
+    {
+        logger.LogError(ex, "Database initialization failed. Check ConnectionStrings:DefaultConnection.");
+    }
+}
+
+// Configure the HTTP request pipeline.
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+    // The Angular dev server proxies plain HTTP to this app. Redirecting to HTTPS
+    // would break that proxy, so only redirect outside Development.
+}
+else
+{
+    app.UseHttpsRedirection();
+}
+
+app.UseCors("Frontend");
+
+app.UseAuthentication();
+
+app.UseAuthorization();
+
+app.MapControllers();
+
+app.Run();

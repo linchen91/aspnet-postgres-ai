@@ -1,0 +1,169 @@
+<div class="container-fluid mt-2">
+  <div class="card p-3 mb-4">
+    <h4>{{ form.id ? 'Edit Device' : 'Add Device' }}</h4>
+
+    @if (error()) {
+      <div class="alert alert-danger py-2">{{ error() }}</div>
+    }
+
+    <div class="row g-3">
+      <div class="col-md-3">
+        <label class="form-label" for="dev-code">Code</label>
+        <input id="dev-code" name="code" class="form-control" [(ngModel)]="form.code" />
+      </div>
+      <div class="col-md-3">
+        <label class="form-label" for="dev-name">Device Name</label>
+        <input id="dev-name" name="name" class="form-control" [(ngModel)]="form.name" />
+      </div>
+      <div class="col-md-3">
+        <label class="form-label" for="dev-type">Device Type</label>
+        <input id="dev-type" name="type" class="form-control" [(ngModel)]="form.deviceType" />
+      </div>
+      <div class="col-md-3">
+        <label class="form-label" for="dev-status">Status</label>
+        <input id="dev-status" name="status" class="form-control" [(ngModel)]="form.status" />
+      </div>
+      <div class="col-md-12">
+        <label class="form-label" for="dev-params">Parameters (JSON)</label>
+        <textarea id="dev-params" name="params" class="form-control" rows="2" [(ngModel)]="form.params"></textarea>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label" for="dev-lat">Lat</label>
+        <input id="dev-lat" name="lat" class="form-control" [(ngModel)]="form.lat" />
+      </div>
+      <div class="col-md-3">
+        <label class="form-label" for="dev-lng">Lng</label>
+        <input id="dev-lng" name="lng" class="form-control" [(ngModel)]="form.lng" />
+      </div>
+      <div class="col-md-3">
+        <label class="form-label" for="dev-active">Active</label>
+        <select id="dev-active" name="active" class="form-select" [(ngModel)]="form.isActive">
+          <option [ngValue]="true">Yes</option>
+          <option [ngValue]="false">No</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="mt-3">
+      <button type="button" class="btn btn-primary" (click)="submit()">
+        {{ form.id ? 'Update Device' : 'Add Device' }}
+      </button>
+    </div>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table table-bordered">
+      <thead class="table-light">
+        <tr>
+          <th>Code</th>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Active</th>
+          <th>Status</th>
+          <th>Live Stream</th>
+          <th>View Map</th>
+          <th>Traffic Analysis</th>
+          <th>Operate</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (device of devices(); track device.id) {
+          <tr>
+            <td>{{ device.code }}</td>
+            <td>{{ device.name || '_' }}</td>
+            <td>{{ device.deviceType || '_' }}</td>
+            <td>{{ device.isActive ? 'Yes' : 'No' }}</td>
+            <td>{{ device.status || '_' }}</td>
+            <td>
+              <button type="button" class="btn btn-sm btn-outline-primary" (click)="openLive(device)">Live Stream</button>
+            </td>
+            <td>
+              <button type="button" class="btn btn-sm btn-outline-success" (click)="openMap(device)">View Map</button>
+            </td>
+            <td>
+              <button type="button" class="btn btn-sm btn-outline-warning" (click)="openTraffic(device)">View Traffic</button>
+            </td>
+            <td class="text-nowrap">
+              <button type="button" class="btn btn-sm btn-secondary me-2" (click)="edit(device)">Edit</button>
+              <button type="button" class="btn btn-sm btn-danger" (click)="remove(device)">Delete</button>
+            </td>
+          </tr>
+        } @empty {
+          <tr>
+            <td colspan="9" class="text-center text-muted py-3">No devices</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  @if (showLive()) {
+    <div class="modal show d-block modal-backdrop-custom" tabindex="-1" role="dialog" aria-modal="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">Live Stream</h5>
+            <button type="button" class="btn-close" aria-label="Close" (click)="showLive.set(false)"></button>
+          </div>
+          <div class="modal-body text-center">
+            @if (videoUrl()) {
+              <video [src]="videoUrl()" autoplay controls class="video-preview"></video>
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (showMap()) {
+    <div class="modal show d-block modal-backdrop-custom" tabindex="-1" role="dialog" aria-modal="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">Map</h5>
+            <button type="button" class="btn-close" aria-label="Close" (click)="showMap.set(false)"></button>
+          </div>
+          <div class="modal-body p-0">
+            @if (mapUrl(); as src) {
+              <iframe
+                [src]="src"
+                class="map-frame"
+                allowfullscreen
+                loading="lazy"
+                referrerpolicy="no-referrer-when-downgrade"
+                title="map"
+              ></iframe>
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (showTraffic()) {
+    <div class="modal show d-block modal-backdrop-custom" tabindex="-1" role="dialog" aria-modal="true">
+      <div class="modal-dialog modal-xl modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">Traffic Analysis</h5>
+            <button type="button" class="btn-close" aria-label="Close" (click)="showTraffic.set(false)"></button>
+          </div>
+          <div class="modal-body text-center">
+            @if (trafficLoading()) {
+              <div>Loading traffic analysis...</div>
+            }
+            @if (trafficError()) {
+              <div class="text-danger">{{ trafficError() }}</div>
+            }
+            <div class="d-flex align-items-center justify-content-center gap-3 mb-3">
+              <span>Detected Vehicles: {{ trafficCount() }}</span>
+            </div>
+            @if (!trafficLoading() && !trafficError() && trafficImg()) {
+              <img [src]="trafficImg()" alt="Traffic Analysis" class="traffic-preview" />
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+</div>

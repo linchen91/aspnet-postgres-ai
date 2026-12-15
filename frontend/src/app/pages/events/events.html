@@ -1,0 +1,35 @@
+<div class="container-fluid p-3">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h3 class="m-0">Events</h3>
+    <small class="text-muted">(only one for each device)</small>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table table-bordered table-hover table-sm align-middle">
+      <thead class="table-light">
+        <tr>
+          <th class="col-device-id">Device Id</th>
+          <th class="col-device-name">Device Name</th>
+          <th class="col-status">Status</th>
+          <th class="col-time">Event Time</th>
+          <th class="col-type">Type</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (event of sorted(); track event.deviceId) {
+          <tr>
+            <td>{{ event.deviceId }}</td>
+            <td>{{ event.deviceName }}</td>
+            <td><span [class]="statusClass(event.status)">{{ event.status }}</span></td>
+            <td>{{ event.eventTime }}</td>
+            <td>{{ event.type }}</td>
+          </tr>
+        } @empty {
+          <tr>
+            <td colspan="5" class="text-center text-muted py-4">No Current Event</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</div>

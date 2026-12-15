@@ -1,0 +1,36 @@
+<div class="d-flex justify-content-center align-items-center vh-100 bg-light">
+  <div class="bg-white shadow p-4 rounded login-card">
+    <h2 class="mb-4 text-center">Login</h2>
+
+    @if (error) {
+      <div class="alert alert-danger">{{ error }}</div>
+    }
+
+    <form (ngSubmit)="submit()">
+      <div class="mb-3">
+        <label class="form-label" for="login-account">Account</label>
+        <input
+          id="login-account"
+          name="account"
+          class="form-control"
+          autocomplete="username"
+          [(ngModel)]="account"
+        />
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="login-password">Password</label>
+        <input
+          id="login-password"
+          name="password"
+          type="password"
+          class="form-control"
+          autocomplete="current-password"
+          [(ngModel)]="password"
+        />
+      </div>
+      <button type="submit" class="btn btn-primary w-100" [disabled]="loading">
+        {{ loading ? 'Signing in...' : 'Login' }}
+      </button>
+    </form>
+  </div>
+</div>

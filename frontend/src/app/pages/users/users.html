@@ -1,0 +1,87 @@
+<div class="container-fluid mt-2">
+  <div class="card p-3 mb-4">
+    <h4>{{ form.id ? 'Edit User' : 'Add User' }}</h4>
+
+    @if (error()) {
+      <div class="alert alert-danger py-2">{{ error() }}</div>
+    }
+
+    <div class="row g-3">
+      <div class="col-md-6">
+        <label class="form-label" for="user-account">Account</label>
+        <input id="user-account" name="account" class="form-control" [(ngModel)]="form.account" />
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="user-name">Name</label>
+        <input id="user-name" name="name" class="form-control" [(ngModel)]="form.name" />
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="user-email">Email</label>
+        <input id="user-email" name="email" class="form-control" [(ngModel)]="form.email" />
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="user-pwd">Password</label>
+        <input id="user-pwd" name="pwd" type="password" class="form-control" [(ngModel)]="form.pwd" />
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="user-role">Role</label>
+        <select id="user-role" name="role" class="form-select" [(ngModel)]="form.roleId">
+          @for (role of roles(); track role.id) {
+            <option [ngValue]="role.id">{{ role.name }}</option>
+          }
+        </select>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="user-active">Active</label>
+        <select id="user-active" name="active" class="form-select" [(ngModel)]="form.isActive">
+          <option [ngValue]="true">Yes</option>
+          <option [ngValue]="false">No</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="mt-3">
+      <button type="button" class="btn btn-primary" (click)="submit()">
+        {{ form.id ? 'Update User' : 'Add User' }}
+      </button>
+    </div>
+  </div>
+
+  @if (loading()) {
+    <div class="text-muted p-2">Loading...</div>
+  } @else {
+    <div class="table-responsive">
+      <table class="table table-bordered">
+        <thead class="table-light">
+          <tr>
+            <th>Account</th>
+            <th>Name</th>
+            <th>Email</th>
+            <th>Role</th>
+            <th>Active</th>
+            <th>Operate</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (user of users(); track user.id) {
+            <tr>
+              <td>{{ user.account }}</td>
+              <td>{{ user.name || '_' }}</td>
+              <td>{{ user.email || '_' }}</td>
+              <td>{{ roleName(user.roleId) }}</td>
+              <td>{{ user.isActive ? 'Yes' : 'No' }}</td>
+              <td class="text-nowrap">
+                <button type="button" class="btn btn-sm btn-secondary me-2" (click)="edit(user)">Edit</button>
+                <button type="button" class="btn btn-sm btn-danger" (click)="remove(user)">Delete</button>
+              </td>
+            </tr>
+          } @empty {
+            <tr>
+              <td colspan="6" class="text-center text-muted py-3">No users</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</div>
