@@ -1,3 +1,4 @@
+using aspnet_postgres_ai.Middleware;
 using aspnet_postgres_ai.Models;
 using aspnet_postgres_ai.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -23,6 +24,11 @@ builder.Services.AddDbContext<DZServiceDBContext>(options =>
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddEndpointsApiExplorer();
+
+// Dated backend log files under logs/<YYYY-MM-DD>.log, exposed through /api/logs/*.
+var logStore = new LogFileStore(builder.Environment);
+builder.Services.AddSingleton(logStore);
+builder.Logging.AddProvider(new DailyFileLoggerProvider(logStore));
 
 builder.Services.AddCors(options =>
 {
@@ -73,6 +79,7 @@ builder.Services.AddHttpClient(NewsService.HttpClientName, client =>
     client.Timeout = TimeSpan.FromSeconds(20);
 });
 builder.Services.AddSingleton<NewsService>();
+builder.Services.AddSingleton<EventsBroadcaster>();
 
 // LLM (OpenAI-compatible) and web-search clients for the AI search pipeline.
 builder.Services.AddHttpClient(LlmService.HttpClientName, client =>
@@ -149,6 +156,9 @@ else
 }
 
 app.UseCors("Frontend");
+
+// One API I/O line per request (method, path, status, duration, textual bodies).
+app.UseMiddleware<ApiIoLoggingMiddleware>();
 
 app.UseAuthentication();
 

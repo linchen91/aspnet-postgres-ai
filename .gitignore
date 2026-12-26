@@ -37,7 +37,7 @@ frontend/coverage/
 frontend/.vscode/
 
 # Logs and temp
-logs/
+/logs/
 *.log
 npm-debug.log*
 *.tmp

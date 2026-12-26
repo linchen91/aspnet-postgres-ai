@@ -50,6 +50,10 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./pages/data-analysis/data-analysis').then((m) => m.DataAnalysis),
       },
+      {
+        path: 'logs',
+        loadComponent: () => import('./pages/logs/logs').then((m) => m.Logs),
+      },
     ],
   },
   { path: '**', redirectTo: '' },

@@ -1,0 +1,146 @@
+<div class="container-fluid p-3">
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+    <h3 class="mb-0 me-1">Logs</h3>
+    <span [class]="statusBadgeClass()">{{ statusLabel() }}</span>
+    <span class="text-muted small">
+      {{ streamFile() || file() }} · {{ entries().length }} lines
+      @if (filter().trim()) {
+        · {{ visible().length }} matched
+      }
+    </span>
+
+    <div class="ms-auto d-flex flex-wrap align-items-center gap-2">
+      <select
+        class="form-select form-select-sm"
+        style="width: 200px"
+        title="Log file to display"
+        [ngModel]="file()"
+        (ngModelChange)="onFileChange($event)"
+      >
+        <option value="current">Current ({{ currentName() || 'today' }})</option>
+        @for (f of files(); track f.name) {
+          @if (!f.current) {
+            <option [value]="f.name">{{ f.name }} · {{ formatSize(f.size) }}</option>
+          }
+        }
+      </select>
+      <button
+        type="button"
+        [class]="'btn btn-sm ' + (live() ? 'btn-outline-warning' : 'btn-outline-success')"
+        (click)="toggleLive()"
+      >
+        {{ live() ? 'Pause' : 'Resume' }}
+      </button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" (click)="clearEntries()">
+        Clear
+      </button>
+      <div class="form-check form-switch mb-0">
+        <input
+          class="form-check-input"
+          type="checkbox"
+          id="logs-autoscroll"
+          [ngModel]="autoScroll()"
+          (ngModelChange)="autoScroll.set($event)"
+        />
+        <label class="form-check-label small" for="logs-autoscroll">Auto-scroll</label>
+      </div>
+      <button
+        type="button"
+        class="btn btn-sm btn-outline-secondary"
+        title="Reload log file list"
+        (click)="loadFiles()"
+      >
+        ↻
+      </button>
+    </div>
+  </div>
+
+  <input
+    class="form-control form-control-sm mb-2"
+    placeholder="Filter by method, path, status or any text in the line…"
+    [ngModel]="filter()"
+    (ngModelChange)="filter.set($event)"
+  />
+
+  @if (error()) {
+    <div class="alert alert-danger py-2 small mb-2">{{ error() }}</div>
+  }
+
+  <div #logViewer class="log-viewer border rounded">
+    @if (visible().length === 0) {
+      <div class="p-3 text-secondary">
+        {{ entries().length === 0 ? 'No log lines yet.' : 'No line matches the filter.' }}
+      </div>
+    }
+
+    @for (entry of visible(); track entry.id) {
+      @let line = entry.parsed;
+      @let isOpen = expanded() === entry.id;
+
+      @if (line.kind === 'api') {
+        @let hasDetail = line.req !== undefined || line.resp !== undefined;
+        <div class="log-entry">
+          <div
+            class="log-row d-flex align-items-center gap-2 px-2 py-1"
+            [class.log-row-clickable]="hasDetail"
+            [title]="hasDetail ? 'Click to show request / response' : ''"
+            (click)="hasDetail && toggleExpanded(entry.id)"
+          >
+            <span class="log-time">{{ line.time }}</span>
+            <span [class]="methodClass(line.method) + ' log-method'">{{ line.method }}</span>
+            <span class="log-path flex-grow-1 text-truncate">{{ line.path }}</span>
+            <span [class]="statusClass(line.status)">{{ line.status }}</span>
+            <span class="log-duration">{{ line.ms }} ms</span>
+            <span class="log-caret">{{ hasDetail ? (isOpen ? '▾' : '▸') : '' }}</span>
+          </div>
+
+          @if (isOpen) {
+            <div class="px-3 pb-2 pt-1">
+              <div class="log-meta">
+                reqCT: {{ line.reqCT || '—' }} · respCT: {{ line.respCT || '—' }}
+              </div>
+              @if (line.req !== undefined) {
+                <div class="log-meta mt-1">Request</div>
+                <pre class="log-pre">{{ pretty(line.req) }}</pre>
+              }
+              @if (line.resp !== undefined) {
+                <div class="log-meta mt-1">Response</div>
+                <pre class="log-pre">{{ pretty(line.resp) }}</pre>
+              }
+            </div>
+          }
+        </div>
+      } @else if (line.kind === 'log' || line.kind === 'output') {
+        <div class="log-entry">
+          <div
+            class="log-row log-row-clickable d-flex align-items-center gap-2 px-2 py-1"
+            title="Click to show the full line"
+            (click)="toggleExpanded(entry.id)"
+          >
+            <span class="log-time">{{ line.time }}</span>
+            <span [class]="badgeClass(line) + ' log-level'">
+              {{ line.kind === 'log' ? line.level : line.stream }}
+            </span>
+            @if (line.kind === 'log') {
+              <span class="log-source text-truncate" [title]="line.source">{{ line.source }}</span>
+            }
+            <span [class]="'log-message flex-grow-1 text-truncate' + messageClass(line)">
+              {{ line.message }}
+            </span>
+            <span class="log-caret">{{ isOpen ? '▾' : '▸' }}</span>
+          </div>
+
+          @if (isOpen) {
+            <div class="px-3 pb-2 pt-1">
+              <pre class="log-pre">{{ line.raw }}</pre>
+            </div>
+          }
+        </div>
+      } @else {
+        <div class="log-entry">
+          <div class="log-raw px-2 py-1">{{ entry.raw }}</div>
+        </div>
+      }
+    }
+  </div>
+</div>

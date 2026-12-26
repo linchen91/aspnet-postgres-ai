@@ -23,12 +23,16 @@ The backend is defined by `aspnet-postgres-ai.csproj` (opened through
 
 ```
 ai/traffic_detect.py     YOLOv8 bridge invoked by /api/ai/traffic/cars
-Controllers/             Auth, Users, Roles, Devices, Events, News, Ai
+Controllers/             Auth, Users, Roles, Devices, Events, News, Ai, Logs
 Services/                LlmService, AiSearchService, AiSummaryService,
-                         DataAnalysisService, TrafficService, NewsService
+                         DataAnalysisService, TrafficService, NewsService,
+                         EventsBroadcaster, LogFileStore, DailyFileLoggerProvider
+Middleware/              ApiIoLoggingMiddleware (one API I/O log line per request)
 Models/                  EF entities, DbContext, DTOs
 Helpers/                 Password hashing, seeding
-frontend/                Angular 21 SPA (proxies /api to :5099 in development)
+frontend/                Angular 21 SPA (proxies /api to :5099 in development;
+                         pages include /logs for the live Logs viewer)
+logs/                    Dated backend log files (<YYYY-MM-DD>.log, git-ignored)
 ```
 
 ## Prerequisites
@@ -61,7 +65,8 @@ ASP.NET Core loads automatically in the Development environment:
 | `LLM_API_KEY`        | API key for the OpenAI-compatible provider                     |
 | `LLM_BASE_URL`       | Base URL, e.g. `https://integrate.api.nvidia.com/v1` or `https://openrouter.ai/api/v1` (default) |
 | `LLM_BASE_MODEL`     | Model name, e.g. `minimaxai/minimax-m3.1-flash`                |
-| `LLM_DISABLE_THINKING` | `true` (default for NIM hosts) sends `chat_template_kwargs.thinking = false` so reasoning models answer several times faster |
+| `LLM_DISABLE_THINKING` | `true` (default for NIM and OpenRouter hosts) disables reasoning: NIM gets `chat_template_kwargs.thinking = false`, OpenRouter gets `reasoning.enabled = false`, so reasoning models answer several times faster instead of burning the whole output budget |
+| `LLM_MAX_TOKENS`     | Optional output token cap per request (default `4096`); prevents providers from reserving the full context window |
 | `TAVILY_API_KEY`     | Tavily web-search key used by `/api/ai/search`                 |
 | `PYTHON_PATH`        | Python executable for YOLO detection (default `python`)        |
 | `YOLO_MODEL_PATH`    | Path to `yolov8n.pt` (auto-detected in the repo, `ai/`, or `D:\PY\fastapi-postgres-ai`) |
@@ -121,13 +126,31 @@ npm run build
 | CRUD   | `/api/roles`              | Includes assigned devices          |
 | CRUD   | `/api/devices`            | `?userAccount=` filters by role    |
 | GET/POST | `/api/events`           | Latest event per device / upsert   |
+| GET    | `/api/events/stream`      | Live SSE stream: `snapshot` on connect, `event` only when `POST /api/events` changes data, `ping` heartbeat |
 | GET    | `/api/news`               | Live Bavaria traffic news (BR.de feed), 2-minute cache; `?force=true` bypasses |
 | POST   | `/api/ai/summary`         | `{ stats }` → LLM fleet summary (deterministic fallback) |
 | POST   | `/api/ai/search`          | `{ query }` → `{ search }` HTML answer via Tavily + LLM (BR.de feed for Bavaria traffic queries) |
 | POST   | `/api/ai/data`, `/api/ai/data/deep` | Multipart `file` upload → `{ html }` report with ECharts chart + LLM narrative |
 | POST   | `/api/ai/traffic/cars`    | `{ url, conf?, vehicle_classes? }` → YOLOv8 vehicle counts + annotated JPEG |
+| GET    | `/api/logs/files`         | Dated log files under `logs/` (newest first) |
+| GET    | `/api/logs/tail`          | `?file=current|YYYY-MM-DD.log&lines=200` → last N lines |
+| GET    | `/api/logs/stream`        | Same parameters as `tail`; Server-Sent Events live tail |
 
-All `/api/ai/*` routes require a Bearer token. `/api/news` is public.
+All `/api/ai/*`, `/api/logs/*`, and `/api/events/*` routes require a Bearer token. `/api/news` is public.
+
+The Angular frontend consumes `/api/events/stream` with `fetch` + `Authorization`
+instead of polling `/api/events`; the backend pushes an `event` only when the event
+data actually changes (an unchanged `POST` is not broadcast). The stream reconnects
+automatically after a drop. On any `401` the auth interceptor clears the in-memory
+`AuthService` state and redirects to `/login`, so an expired token cannot bounce
+between `/login` and `/home` and flood the API.
+
+The backend writes one dated file per day to `logs/<YYYY-MM-DD>.log` (git-ignored).
+Each line is one of: API I/O (`<time> | METHOD path - status (ms) | reqCT=… | respCT=… | req=… | resp=…`),
+backend logging (`<time> | LEVEL Category: message`) or console output. Long-lived
+SSE streams (`/api/logs/stream`, `/api/events/stream`) are excluded from API I/O logging.
+The Angular **Logs** page (`/logs`) streams the current file live over SSE, lets you
+switch to older files, pause, filter, and expand API rows to inspect request/response bodies.
 
 ## AI features
 
