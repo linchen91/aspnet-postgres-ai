@@ -86,10 +86,9 @@ $env:TAVILY_API_KEY = "tvly-..."
 Passwords are stored with **bcrypt** (12 rounds), matching the Python reference
 app, and login also accepts the older `PBKDF2-SHA256 salt:hash` (100,000
 iterations) and plaintext values so both backends can share the `users` table.
-JWT tokens expire after 8 hours. Login accepts `{ account, pwd }` or
-`{ account, password }`; invalid credentials return `401` and inactive accounts
-return `400`. `POST /api/auth/hashPwd` accepts `{ pwd }` or `{ password }` and
-returns the bcrypt hash string.
+JWT tokens expire after 8 hours. Login accepts `{ account, pwd }`; invalid
+credentials return `401` and inactive accounts return `400`.
+`POST /api/auth/hashPwd` accepts `{ pwd }` and returns the bcrypt hash string.
 
 ## Run the backend
 
@@ -129,9 +128,9 @@ npm run build
 
 | Method | Route                     | Notes                              |
 |--------|---------------------------|------------------------------------|
-| POST   | `/api/auth/token`         | `{ account, pwd|password }` → JWT + user (`401` invalid credentials, `400` inactive) |
+| POST   | `/api/auth/token`         | `{ account, pwd }` → JWT + user (`401` invalid credentials, `400` inactive) |
 | GET    | `/api/auth/me`            | Current user (Bearer token)        |
-| POST   | `/api/auth/hashPwd`       | `{ pwd|password }` → bcrypt hash string (public) |
+| POST   | `/api/auth/hashPwd`       | `{ pwd }` → bcrypt hash string (public) |
 | CRUD   | `/api/users`              | List / get / create / update / delete |
 | CRUD   | `/api/roles`              | Includes assigned devices          |
 | CRUD   | `/api/devices`            | `?userAccount=` filters by role    |
