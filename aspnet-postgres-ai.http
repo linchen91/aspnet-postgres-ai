@@ -7,7 +7,7 @@ Content-Type: application/json
 
 {
   "account": "admin",
-  "pwd": "admin123"
+  "password": "admin123"
 }
 
 ### Current user

@@ -43,7 +43,7 @@ namespace aspnet_postgres_ai.Controllers
         [HttpPost("hashPwd")]
         public IActionResult HashPwd([FromBody] HashPwdRequest request)
         {
-            var hashedPwd = CommonHelper.HashPassword(request.Pwd ?? string.Empty);
+            var hashedPwd = CommonHelper.HashPassword(request.Password ?? string.Empty);
             return Ok(hashedPwd);
         }
 
@@ -51,7 +51,7 @@ namespace aspnet_postgres_ai.Controllers
         public IActionResult Token([FromBody] UserLogin request)
         {
             var user = _context.Users.FirstOrDefault(u => u.Account == request.Account);
-            if (user == null || !CommonHelper.VerifyPassword(request.Pwd, user.Pwd))
+            if (user == null || !CommonHelper.VerifyPassword(request.Password, user.Pwd))
                 return Unauthorized(new { detail = "Account or Password error" });
 
             if (!user.IsActive)
@@ -125,6 +125,6 @@ namespace aspnet_postgres_ai.Controllers
 
     public class HashPwdRequest
     {
-        public string? Pwd { get; set; }
+        public string? Password { get; set; }
     }
 }

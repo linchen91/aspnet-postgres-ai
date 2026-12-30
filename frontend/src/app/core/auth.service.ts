@@ -18,9 +18,9 @@ export class AuthService {
   readonly account = this.accountState.asReadonly();
   readonly isAuthenticated = () => !!this.tokenState();
 
-  login(account: string, pwd: string): Observable<User | null> {
+  login(account: string, password: string): Observable<User | null> {
     return this.http
-      .post<LoginResponse>(`${this.config.apiBaseUrl()}auth/token`, { account, pwd })
+      .post<LoginResponse>(`${this.config.apiBaseUrl()}auth/token`, { account, password })
       .pipe(
         tap((response) => {
           localStorage.setItem('token', response.accessToken);

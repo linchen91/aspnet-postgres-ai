@@ -18,6 +18,6 @@
     public class UserLogin
     {
         public string Account { get; set; } = string.Empty;
-        public string Pwd { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
     }
 }
