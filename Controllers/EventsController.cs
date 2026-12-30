@@ -197,13 +197,42 @@ namespace aspnet_postgres_ai.Controllers
 
         private static string NormalizeTime(string? value)
         {
-            if (string.IsNullOrWhiteSpace(value))
-                return DateTimeOffset.UtcNow.ToOffset(EventOffset).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-
-            if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
-                return parsed.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                // Timestamps with an explicit offset/UTC marker are converted to
+                // UTC+2; naive timestamps keep their wall-clock value (matching
+                // FastAPI's normalize_time).
+                if (HasExplicitOffset(value))
+                {
+                    if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var offsetParsed))
+                        return offsetParsed.ToOffset(EventOffset).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                }
+                else if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+                {
+                    return parsed.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                }
+            }
 
             return DateTimeOffset.UtcNow.ToOffset(EventOffset).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        }
+
+        private static bool HasExplicitOffset(string value)
+        {
+            if (value.EndsWith('Z') || value.EndsWith('z'))
+                return true;
+
+            var timeSeparator = value.IndexOf('T');
+            if (timeSeparator < 0)
+                timeSeparator = value.IndexOf(' ');
+            if (timeSeparator < 0)
+                return false;
+
+            for (var i = timeSeparator + 1; i < value.Length; i++)
+            {
+                if (value[i] == '+' || value[i] == '-')
+                    return true;
+            }
+            return false;
         }
     }
 }

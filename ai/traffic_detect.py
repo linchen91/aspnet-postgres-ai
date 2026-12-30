@@ -29,8 +29,10 @@ def fetch_image(url: str, timeout: int = 10) -> np.ndarray:
         pass
 
     capture = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
-    ok, frame = capture.read()
-    capture.release()
+    try:
+        ok, frame = capture.read()
+    finally:
+        capture.release()
     if ok:
         return frame
     raise RuntimeError("Unable to fetch image from the provided URL.")

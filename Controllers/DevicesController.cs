@@ -25,10 +25,11 @@ namespace aspnet_postgres_ai.Controllers
                 .OrderBy(d => d.Id)
                 .ToListAsync();
 
-            if (!string.IsNullOrWhiteSpace(userAccount))
+            var account = userAccount?.Trim();
+            if (!string.IsNullOrWhiteSpace(account))
             {
                 var roleId = await _context.Users
-                    .Where(u => u.Account == userAccount)
+                    .Where(u => u.Account == account)
                     .Select(u => (long?)u.RoleId)
                     .FirstOrDefaultAsync();
 
@@ -60,13 +61,14 @@ namespace aspnet_postgres_ai.Controllers
         [HttpPost]
         public async Task<ActionResult<DeviceDto>> Post([FromBody] DeviceSaveDto dto)
         {
-            if (await _context.Devices.AnyAsync(d => d.Code == dto.Code))
-                return Conflict(new { detail = $"Device with code \"{dto.Code}\" already exists" });
+            var code = dto.Code.Trim();
+            if (await _context.Devices.AnyAsync(d => d.Code == code))
+                return Conflict(new { detail = $"Device with code \"{code}\" already exists" });
 
             var now = DateTime.UtcNow;
             var device = new Device
             {
-                Code = dto.Code.Trim(),
+                Code = code,
                 Name = dto.Name?.Trim(),
                 DeviceType = dto.DeviceType?.Trim(),
                 Params = dto.Params,
@@ -79,7 +81,14 @@ namespace aspnet_postgres_ai.Controllers
             };
 
             _context.Devices.Add(device);
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new { detail = $"Device with code \"{code}\" already exists" });
+            }
 
             return CreatedAtAction(nameof(Get), new { id = device.Id }, ToDto(device));
         }
@@ -91,10 +100,11 @@ namespace aspnet_postgres_ai.Controllers
             if (device == null)
                 return NotFound(new { detail = "Device not found" });
 
-            if (dto.Code != device.Code && await _context.Devices.AnyAsync(d => d.Code == dto.Code && d.Id != id))
-                return Conflict(new { detail = $"Device with code \"{dto.Code}\" already exists" });
+            var code = dto.Code.Trim();
+            if (code != device.Code && await _context.Devices.AnyAsync(d => d.Code == code && d.Id != id))
+                return Conflict(new { detail = $"Device with code \"{code}\" already exists" });
 
-            device.Code = dto.Code.Trim();
+            device.Code = code;
             device.Name = dto.Name?.Trim();
             device.DeviceType = dto.DeviceType?.Trim();
             device.Params = dto.Params;
@@ -104,7 +114,14 @@ namespace aspnet_postgres_ai.Controllers
             device.Status = dto.Status;
             device.UpdatedDate = DateTime.UtcNow;
 
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new { detail = $"Device with code \"{code}\" already exists" });
+            }
             return Ok(ToDto(device));
         }
 

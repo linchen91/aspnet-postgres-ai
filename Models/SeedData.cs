@@ -88,7 +88,7 @@ namespace aspnet_postgres_ai.Models
                 }
             }
 
-            if (!db.Users.Any())
+            if (!db.Users.Any(u => u.Account == "admin"))
             {
                 var roleId = db.Roles.OrderBy(r => r.Id).Select(r => (long)r.Id).FirstOrDefault();
                 db.Users.Add(new User

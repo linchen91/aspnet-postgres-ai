@@ -18,6 +18,10 @@
     public class UserLogin
     {
         public string Account { get; set; } = string.Empty;
-        public string Pwd { get; set; } = string.Empty;
+
+        // The Angular frontend sends "pwd"; FastAPI/React clients send
+        // "password". Accept either so both clients can log in.
+        public string? Pwd { get; set; }
+        public string? Password { get; set; }
     }
 }

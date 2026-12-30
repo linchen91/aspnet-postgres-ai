@@ -38,13 +38,14 @@ namespace aspnet_postgres_ai.Controllers
         [HttpPost]
         public async Task<ActionResult<UserDto>> Post([FromBody] UserCreateDto dto)
         {
-            if (await _context.Users.AnyAsync(u => u.Account == dto.Account))
-                return Conflict(new { detail = $"User with account \"{dto.Account}\" already exists" });
+            var account = dto.Account.Trim();
+            if (await _context.Users.AnyAsync(u => u.Account == account))
+                return Conflict(new { detail = $"User with account \"{account}\" already exists" });
 
             var now = DateTime.UtcNow;
             var user = new User
             {
-                Account = dto.Account.Trim(),
+                Account = account,
                 Name = dto.Name?.Trim() ?? string.Empty,
                 Email = dto.Email?.Trim() ?? string.Empty,
                 Pwd = CommonHelper.HashPassword(dto.Pwd),
@@ -55,7 +56,14 @@ namespace aspnet_postgres_ai.Controllers
             };
 
             _context.Users.Add(user);
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new { detail = $"User with account \"{account}\" already exists" });
+            }
 
             return CreatedAtAction(nameof(Get), new { id = user.Id }, ToDto(user));
         }
@@ -67,11 +75,15 @@ namespace aspnet_postgres_ai.Controllers
             if (user == null)
                 return NotFound(new { detail = "User not found" });
 
-            if (!string.IsNullOrWhiteSpace(dto.Account) && dto.Account != user.Account)
+            if (dto.Account != null)
             {
-                if (await _context.Users.AnyAsync(u => u.Account == dto.Account && u.Id != id))
-                    return Conflict(new { detail = $"User with account \"{dto.Account}\" already exists" });
-                user.Account = dto.Account.Trim();
+                var account = dto.Account.Trim();
+                if (account.Length > 0 && account != user.Account)
+                {
+                    if (await _context.Users.AnyAsync(u => u.Account == account && u.Id != id))
+                        return Conflict(new { detail = $"User with account \"{account}\" already exists" });
+                    user.Account = account;
+                }
             }
 
             if (dto.Name != null) user.Name = dto.Name.Trim();
@@ -81,7 +93,14 @@ namespace aspnet_postgres_ai.Controllers
             if (dto.RoleId.HasValue) user.RoleId = dto.RoleId.Value;
 
             user.UpdatedDate = DateTime.UtcNow;
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new { detail = $"User with account \"{user.Account}\" already exists" });
+            }
 
             return Ok(ToDto(user));
         }

@@ -143,8 +143,18 @@ namespace aspnet_postgres_ai.Services
                 if (!TryGetProperty(element, name, out var value))
                     continue;
 
-                if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
-                    return number;
+                if (value.ValueKind == JsonValueKind.Number)
+                {
+                    if (value.TryGetInt32(out var number))
+                        return number;
+
+                    if (value.TryGetDouble(out var floating) &&
+                        !double.IsNaN(floating) &&
+                        !double.IsInfinity(floating) &&
+                        floating >= int.MinValue &&
+                        floating <= int.MaxValue)
+                        return (int)floating;
+                }
 
                 if (value.ValueKind == JsonValueKind.String &&
                     int.TryParse(value.GetString(), out var parsed))

@@ -69,6 +69,26 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidAudience = audience,
             IssuerSigningKey = key
         };
+
+        // Browser EventSource clients cannot set Authorization headers, so the
+        // live events stream also accepts the JWT via ?token= like FastAPI.
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                if (string.IsNullOrEmpty(context.Token) &&
+                    string.IsNullOrWhiteSpace(context.Request.Headers.Authorization.ToString()) &&
+                    context.Request.Path.StartsWithSegments("/api/events/stream"))
+                {
+                    var token = context.Request.Query["token"].ToString();
+                    if (!string.IsNullOrWhiteSpace(token))
+                    {
+                        context.Token = token;
+                    }
+                }
+                return Task.CompletedTask;
+            }
+        };
     });
 
 builder.Services.AddAuthorization();

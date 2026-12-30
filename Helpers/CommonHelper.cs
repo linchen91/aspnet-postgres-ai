@@ -52,7 +52,7 @@ namespace aspnet_postgres_ai.Helpers
                 return false;
 
             var parts = storedPassword.Split(':');
-            if (parts.Length != 2)
+            if (parts.Length != 2 || parts[0].Length == 0 || parts[1].Length == 0)
                 return false;
 
             byte[] salt;

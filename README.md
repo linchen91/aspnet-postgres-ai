@@ -3,7 +3,10 @@
 `aspnet-postgres-ai` is an ASP.NET Core (net10.0) Web API backed by **PostgreSQL**,
 with an Angular 21 single-page frontend. It is a functional port of the
 Python/FastAPI and NestJS reference apps and shares the same `dzservice` database
-schema, so all backends can run against the same data.
+schema, so all backends can run against the same data. Authentication/password
+formats, CRUD validation, event persistence/SSE, AI summary fallbacks, traffic
+validation and news parsing are behavior-compatible with the companion FastAPI
+backend.
 
 The backend is defined by `aspnet-postgres-ai.csproj` (opened through
 `aspnet-postgres-ai.slnx`); sample API requests live in
@@ -69,7 +72,7 @@ ASP.NET Core loads automatically in the Development environment:
 | `LLM_MAX_TOKENS`     | Optional output token cap per request (default `4096`); prevents providers from reserving the full context window |
 | `TAVILY_API_KEY`     | Tavily web-search key used by `/api/ai/search`                 |
 | `PYTHON_PATH`        | Python executable for YOLO detection (default `python`)        |
-| `YOLO_MODEL_PATH`    | Path to `yolov8n.pt` (auto-detected in the repo, `ai/`, or `D:\PY\fastapi-postgres-ai`) |
+| `YOLO_MODEL_PATH`    | Path to `yolov8n.pt` (falls back to the repo root, `ai/`, then the current directory) |
 
 Every value can be overridden with environment variables (double underscores for
 nested keys), e.g.:
@@ -80,8 +83,13 @@ $env:LLM_API_KEY = "nvapi-..."
 $env:TAVILY_API_KEY = "tvly-..."
 ```
 
-Passwords are stored with **bcrypt**, matching the Python reference app, and the
-API also accepts the older `PBKDF2 salt:hash` and plaintext values.
+Passwords are stored with **bcrypt** (12 rounds), matching the Python reference
+app, and login also accepts the older `PBKDF2-SHA256 salt:hash` (100,000
+iterations) and plaintext values so both backends can share the `users` table.
+JWT tokens expire after 8 hours. Login accepts `{ account, pwd }` or
+`{ account, password }`; invalid credentials return `401` and inactive accounts
+return `400`. `POST /api/auth/hashPwd` accepts `{ pwd }` or `{ password }` and
+returns the bcrypt hash string.
 
 ## Run the backend
 
@@ -94,7 +102,8 @@ The development profile listens on `http://localhost:5099` (Swagger at
 
 1. Calls `EnsureCreated` (no-op when tables already exist).
 2. Creates the `events` table if missing.
-3. Seeds roles, sample cameras and the `admin` user when the tables are empty.
+3. Seeds roles and sample cameras when those tables are empty, and creates the
+   `admin` user whenever that account is missing (existing data is preserved).
 
 Default login: **admin / admin123**
 
@@ -120,13 +129,14 @@ npm run build
 
 | Method | Route                     | Notes                              |
 |--------|---------------------------|------------------------------------|
-| POST   | `/api/auth/token`         | `{ account, pwd }` → JWT + user    |
+| POST   | `/api/auth/token`         | `{ account, pwd|password }` → JWT + user (`401` invalid credentials, `400` inactive) |
 | GET    | `/api/auth/me`            | Current user (Bearer token)        |
+| POST   | `/api/auth/hashPwd`       | `{ pwd|password }` → bcrypt hash string (public) |
 | CRUD   | `/api/users`              | List / get / create / update / delete |
 | CRUD   | `/api/roles`              | Includes assigned devices          |
 | CRUD   | `/api/devices`            | `?userAccount=` filters by role    |
 | GET/POST | `/api/events`           | Latest event per device / upsert   |
-| GET    | `/api/events/stream`      | Live SSE stream: `snapshot` on connect, `event` only when `POST /api/events` changes data, `ping` heartbeat |
+| GET    | `/api/events/stream`      | Live SSE stream: `snapshot` on connect, `event` only when `POST /api/events` changes data, `ping` heartbeat; auth via Bearer header or `?token=` |
 | GET    | `/api/news`               | Live Bavaria traffic news (BR.de feed), 2-minute cache; `?force=true` bypasses |
 | POST   | `/api/ai/summary`         | `{ stats }` → LLM fleet summary (deterministic fallback) |
 | POST   | `/api/ai/search`          | `{ query }` → `{ search }` HTML answer via Tavily + LLM (BR.de feed for Bavaria traffic queries) |
@@ -136,14 +146,25 @@ npm run build
 | GET    | `/api/logs/tail`          | `?file=current|YYYY-MM-DD.log&lines=200` → last N lines |
 | GET    | `/api/logs/stream`        | Same parameters as `tail`; Server-Sent Events live tail |
 
-All `/api/ai/*`, `/api/logs/*`, and `/api/events/*` routes require a Bearer token. `/api/news` is public.
+All `/api/ai/*`, `/api/logs/*`, and `/api/events/*` routes require a Bearer token
+(except `/api/events/stream`, which also accepts `?token=<jwt>` for browser
+`EventSource` clients). `/api/auth/token`, `/api/auth/hashPwd`, `/api/news`,
+`/swagger` and `/openapi` are public.
+
+Users and devices return `201` on creation; duplicate accounts/device codes return
+`409` (accounts/codes are trimmed before the duplicate check and database conflicts
+are translated to `409`). Updates are partial for users; role names/device codes are
+trimmed, unknown role device IDs are ignored, and missing roles/devices/users return
+`404`.
 
 The Angular frontend consumes `/api/events/stream` with `fetch` + `Authorization`
 instead of polling `/api/events`; the backend pushes an `event` only when the event
-data actually changes (an unchanged `POST` is not broadcast). The stream reconnects
-automatically after a drop. On any `401` the auth interceptor clears the in-memory
-`AuthService` state and redirects to `/login`, so an expired token cannot bounce
-between `/login` and `/home` and flood the API.
+data actually changes (an unchanged `POST` is not broadcast). Event timestamps are
+normalized to `YYYY-MM-DD HH:MM:SS` (UTC+2 for timestamps with an explicit offset;
+naive timestamps keep their wall-clock value). The stream reconnects automatically
+after a drop. On any `401` the auth interceptor clears the in-memory `AuthService`
+state and redirects to `/login`, so an expired token cannot bounce between `/login`
+and `/home` and flood the API.
 
 The backend writes one dated file per day to `logs/<YYYY-MM-DD>.log` (git-ignored).
 Each line is one of: API I/O (`<time> | METHOD path - status (ms) | reqCT=… | respCT=… | req=… | resp=…`),
@@ -172,10 +193,13 @@ Ported from the NestJS `ai-search.service.ts` pipeline:
 
 ### Fleet summary (`POST /api/ai/summary`)
 
-Accepts `{ "stats": { deviceCounts, activeCount, offlineCount, errorCount, recUpdDevices } }`
-and asks the LLM for a concise plain-text summary. Without an LLM key (or if the
-call fails) it returns a deterministic summary built from the same numbers.
-A missing `stats` object returns HTTP 400.
+Accepts `{ "stats": { deviceCount/deviceCounts, activeCount, offlineCount, errorCount, recUpdDevices } }`
+and asks the LLM for a concise plain-text summary. Keys are matched
+case-insensitively and numeric strings (or JSON numbers) are accepted. Without an
+LLM key (or if the call fails, returns no content, or the response is malformed) it
+returns HTTP 200 with a deterministic summary built from the same numbers — or
+`No devices are registered yet. Add devices to see a summary of their state.` when
+the total is zero. A missing/non-object `stats` payload returns HTTP 400.
 
 ### Data analysis (`POST /api/ai/data`, `/api/ai/data/deep`)
 
@@ -208,9 +232,13 @@ weights file, then runs Python (90-second timeout) and returns:
 { "vehicles": 1, "by_class": { "bus": 1 }, "image_base64": "data:image/jpeg;base64,…" }
 ```
 
-Only `http`/`https` URLs are accepted; missing URL or invalid scheme returns
-HTTP 400, and missing Python/model/dependency returns HTTP 503 with a `detail`
-message that names the missing piece.
+Only `http`/`https` URLs are accepted: a missing `url` returns HTTP 400
+(`Missing 'url' in request body.`), an invalid URL/scheme returns HTTP 400
+(`The provided url is not a valid HTTP URL.`), and fetch/model/dependency failures
+return HTTP 503 with a `detail` message starting with `Traffic detection failed:`
+and a setup hint naming `PYTHON_PATH` and `YOLO_MODEL_PATH`. The YOLO weights are
+resolved from `YOLO_MODEL_PATH`, then the repo root, `ai/`, and the current
+directory.
 
 ## Notes
 
@@ -221,8 +249,10 @@ message that names the missing piece.
 - The backend targets PostgreSQL exclusively via the Npgsql provider.
 - `/api/news` proxies the public BR.de traffic feed
   (`br.de/verkehrskarte/verkehrsdaten/verkehrsmeldungen.json`), so the server
-  needs outbound internet access. Responses are cached for two minutes; an
-  upstream failure returns HTTP 502 with a `detail` message.
+  needs outbound internet access. Responses are cached for two minutes and parsed
+  defensively (string or array `absatz`, string/numeric coordinates and string
+  booleans are tolerated); any upstream fetch or parsing failure returns HTTP 502
+  with `detail` `Failed to fetch traffic data: ...`.
 - LLM calls retry with exponential backoff on HTTP 429/500/502/503/504 and use
   per-request timeouts (60 s for summaries, 90 s for search/understanding,
   150 s for report narratives); `AiException` status codes are surfaced to the

@@ -46,7 +46,8 @@ namespace aspnet_postgres_ai.Services
             var script = FindScript();
             if (script == null)
                 throw new AiException(
-                    "YOLO bridge script is missing. Expected ai/traffic_detect.py.",
+                    "Traffic detection failed: YOLO bridge script is missing. Expected ai/traffic_detect.py. " +
+                    "Ensure Python, ultralytics, opencv-python and requests are installed, or set PYTHON_PATH and YOLO_MODEL_PATH.",
                     StatusCodes.Status503ServiceUnavailable);
 
             var python = _configuration["PYTHON_PATH"];
@@ -150,7 +151,7 @@ namespace aspnet_postgres_ai.Services
             {
                 Path.Combine(_environment.ContentRootPath, "yolov8n.pt"),
                 Path.Combine(_environment.ContentRootPath, "ai", "yolov8n.pt"),
-                @"D:\PY\fastapi-postgres-ai\yolov8n.pt"
+                Path.Combine(Directory.GetCurrentDirectory(), "yolov8n.pt")
             };
             return candidates.Select(Path.GetFullPath).FirstOrDefault(File.Exists) ?? "yolov8n.pt";
         }
