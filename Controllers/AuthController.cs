@@ -93,34 +93,7 @@ namespace aspnet_postgres_ai.Controllers
             UpdatedDate = user.UpdatedDate
         };
 
-        private string GenerateJwtToken(User user)
-        {
-            var secretKey = _config["JwtSettings:SecretKey"]
-                ?? throw new InvalidOperationException("JwtSettings:SecretKey is missing in appsettings.json");
-            var issuer = _config["JwtSettings:Issuer"];
-            var audience = _config["JwtSettings:Audience"];
-
-            var key = new SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(secretKey));
-            var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-            var claims = new[]
-            {
-                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-                new Claim(ClaimTypes.Name, user.Account),
-                new Claim(ClaimTypes.Email, user.Email ?? string.Empty),
-                new Claim("account", user.Account),
-                new Claim("roleId", user.RoleId.ToString())
-            };
-
-            var token = new JwtSecurityToken(
-                issuer: issuer,
-                audience: audience,
-                claims: claims,
-                expires: DateTime.UtcNow.AddHours(8),
-                signingCredentials: creds);
-
-            return new JwtSecurityTokenHandler().WriteToken(token);
-        }
+        private string GenerateJwtToken(User user) => JwtTokenHelper.CreateToken(_config, user);
     }
 
     public class HashPwdRequest

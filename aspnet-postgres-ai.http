@@ -47,7 +47,15 @@ Content-Type: application/json
   }
 }
 
+### Prometheus metrics (public, text/plain Prometheus exposition format)
+GET {{host}}/metrics
+
+### WebSocket live events: ws://localhost:5099/api/events/ws?token={{token}}
+# (also aliased at /events/ws; sends a snapshot, live event messages, and answers "ping" with a pong)
+
 ### Data analysis (multipart upload; also available at /api/ai/data/deep)
+# Supported formats: .csv .tsv .xls .xlsx .json .jsonl .ndjson .parquet
+# .feather .xml .html .htm .pbix (.sql is rejected over HTTP)
 POST {{host}}/api/ai/data
 Authorization: Bearer {{token}}
 Content-Type: multipart/form-data; boundary=WebAppBoundary

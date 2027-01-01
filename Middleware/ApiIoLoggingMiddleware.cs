@@ -79,6 +79,8 @@ namespace aspnet_postgres_ai.Middleware
         private static bool ShouldSkip(string path) =>
             path.StartsWith("/api/logs/stream", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/events/stream", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/api/events/ws", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(path, "/metrics", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/swagger", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(path, "/favicon.ico", StringComparison.OrdinalIgnoreCase);

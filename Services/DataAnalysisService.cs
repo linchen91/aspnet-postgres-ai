@@ -1,5 +1,7 @@
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Data;
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,8 +9,12 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using AngleSharp.Html.Parser;
+using Apache.Arrow;
+using Apache.Arrow.Ipc;
+using Apache.Arrow.Types;
 using ExcelDataReader;
 using Microsoft.AspNetCore.Http;
+using Parquet.Serialization;
 using Row = System.Collections.Generic.Dictionary<string, object?>;
 
 namespace aspnet_postgres_ai.Services
@@ -27,8 +33,16 @@ namespace aspnet_postgres_ai.Services
 
         private static readonly HashSet<string> AcceptedExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
-            ".csv", ".tsv", ".xls", ".xlsx", ".json", ".jsonl", ".ndjson", ".xml", ".html", ".htm"
+            ".csv", ".tsv", ".xls", ".xlsx", ".json", ".jsonl", ".ndjson",
+            ".parquet", ".feather", ".xml", ".html", ".htm", ".pbix"
         };
+
+        // Includes .sql even though HTTP uploads of .sql are explicitly rejected;
+        // matches the Python reference's _DATA_READERS listing in error messages.
+        private static readonly string[] ErrorListedExtensions = AcceptedExtensions
+            .Append(".sql")
+            .OrderBy(extension => extension, StringComparer.Ordinal)
+            .ToArray();
 
         private static readonly string[] MonthOrder =
         {
@@ -54,18 +68,42 @@ namespace aspnet_postgres_ai.Services
 
         private readonly LlmService _llm;
         private readonly ILogger<DataAnalysisService> _logger;
+        private readonly IConfiguration _configuration;
+        private readonly IHostEnvironment _environment;
         private readonly ConcurrentDictionary<string, string> _cache = new();
 
-        public DataAnalysisService(LlmService llm, ILogger<DataAnalysisService> logger)
+        public DataAnalysisService(
+            LlmService llm,
+            ILogger<DataAnalysisService> logger,
+            IConfiguration configuration,
+            IHostEnvironment environment)
         {
             _llm = llm;
             _logger = logger;
+            _configuration = configuration;
+            _environment = environment;
         }
 
         public async Task<string> AnalyzeAsync(IFormFile? file, bool deep, CancellationToken cancellationToken)
         {
             if (file == null || file.Length == 0)
                 throw new AiException("Missing multipart field \"file\".", StatusCodes.Status400BadRequest);
+
+            var extension = Path.GetExtension(file.FileName ?? "upload").ToLowerInvariant();
+            if (extension == ".sql")
+            {
+                throw new AiException(
+                    deep
+                        ? ".sql uploads are not allowed over HTTP"
+                        : ".sql uploads are not allowed over HTTP; run SQL files from the console instead",
+                    StatusCodes.Status400BadRequest);
+            }
+            if (!AcceptedExtensions.Contains(extension))
+            {
+                throw new AiException(
+                    $"Unsupported file type '{extension}': use one of {string.Join(", ", ErrorListedExtensions)}",
+                    StatusCodes.Status400BadRequest);
+            }
             if (file.Length > MaxFileBytes)
                 throw new AiException("The uploaded file exceeds the 50 MB limit.", StatusCodes.Status400BadRequest);
 
@@ -80,7 +118,7 @@ namespace aspnet_postgres_ai.Services
             if (_cache.TryGetValue(cacheKey, out var cached))
                 return cached;
 
-            var rows = ParseFile(file.FileName, bytes);
+            var rows = await ParseFileAsync(extension, bytes, cancellationToken);
             if (rows.Count == 0)
                 throw new AiException("No tabular records were found in the uploaded file.", StatusCodes.Status400BadRequest);
 
@@ -111,14 +149,8 @@ namespace aspnet_postgres_ai.Services
 
         // ---------------------------------------------------------------- parsing
 
-        private static List<Row> ParseFile(string originalName, byte[] bytes)
+        private async Task<List<Row>> ParseFileAsync(string extension, byte[] bytes, CancellationToken cancellationToken)
         {
-            var extension = Path.GetExtension(originalName ?? "upload").ToLowerInvariant();
-            if (!AcceptedExtensions.Contains(extension))
-                throw new AiException(
-                    $"Unsupported file type \"{(extension.Length == 0 ? "unknown" : extension)}\". Supported: {string.Join(", ", AcceptedExtensions)}",
-                    StatusCodes.Status400BadRequest);
-
             return extension switch
             {
                 ".csv" => ParseDelimited(Encoding.UTF8.GetString(bytes), ','),
@@ -126,10 +158,349 @@ namespace aspnet_postgres_ai.Services
                 ".xls" or ".xlsx" => ParseExcel(bytes),
                 ".json" => ParseJson(Encoding.UTF8.GetString(bytes)),
                 ".jsonl" or ".ndjson" => ParseJsonLines(Encoding.UTF8.GetString(bytes)),
+                ".parquet" => await ParseParquetAsync(bytes, cancellationToken),
+                ".feather" => await ParseFeatherAsync(bytes, cancellationToken),
                 ".xml" => ParseXml(Encoding.UTF8.GetString(bytes)),
                 ".html" or ".htm" => ParseHtml(Encoding.UTF8.GetString(bytes)),
+                ".pbix" => await ParsePbixAsync(bytes, cancellationToken),
                 _ => new List<Row>()
             };
+        }
+
+        // ------------------------------------------------- binary/Power BI formats
+
+        private static async Task<List<Row>> ParseParquetAsync(byte[] bytes, CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var stream = new MemoryStream(bytes, writable: false);
+                var result = await ParquetSerializer.DeserializeUntypedAsync(
+                    stream, cancellationToken: cancellationToken);
+                var rows = new List<Row>();
+                foreach (var item in result.Data)
+                {
+                    var row = new Row();
+                    foreach (var pair in item)
+                    {
+                        row[pair.Key] = NormalizeLoadedValue(pair.Value);
+                    }
+                    rows.Add(row);
+                }
+                return rows;
+            }
+            catch (AiException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new AiException(
+                    $"Failed to read the uploaded file: {ex.Message}",
+                    StatusCodes.Status400BadRequest,
+                    ex);
+            }
+        }
+
+        private static async Task<List<Row>> ParseFeatherAsync(byte[] bytes, CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var stream = new MemoryStream(bytes, writable: false);
+                var codecFactory = new Apache.Arrow.Compression.CompressionCodecFactory();
+                var isArrowFile = bytes.Length >= 6 &&
+                    Encoding.ASCII.GetString(bytes, 0, 6) == "ARROW1";
+                using var readerHandle = isArrowFile
+                    ? (IDisposable)new ArrowFileReader(stream, codecFactory)
+                    : new ArrowStreamReader(stream, codecFactory);
+                var reader = (IArrowReader)readerHandle;
+
+                var rows = new List<Row>();
+                while (true)
+                {
+                    var batch = await reader.ReadNextRecordBatchAsync(cancellationToken);
+                    if (batch == null)
+                        break;
+
+                    var fieldNames = new List<string>();
+                    for (var c = 0; c < batch.ColumnCount; c++)
+                    {
+                        var name = batch.Schema.GetFieldByIndex(c).Name;
+                        if (string.IsNullOrWhiteSpace(name)) name = $"Column {c + 1}";
+                        fieldNames.Add(name);
+                    }
+
+                    var batchRows = new List<Row>(batch.Length);
+                    for (var r = 0; r < batch.Length; r++)
+                    {
+                        batchRows.Add(new Row());
+                    }
+
+                    for (var c = 0; c < batch.ColumnCount; c++)
+                    {
+                        var field = batch.Schema.GetFieldByIndex(c);
+                        var array = batch.Column(c);
+                        var name = fieldNames[c];
+                        for (var r = 0; r < batch.Length; r++)
+                        {
+                            batchRows[r][name] = GetArrowValue(array, r, field.DataType);
+                        }
+                    }
+                    rows.AddRange(batchRows);
+                }
+                return rows;
+            }
+            catch (Exception ex)
+            {
+                throw new AiException(
+                    $"Failed to read the uploaded file: {ex.Message}",
+                    StatusCodes.Status400BadRequest,
+                    ex);
+            }
+        }
+
+        private static object? GetArrowValue(IArrowArray array, int index, IArrowType dataType)
+        {
+            if (array.IsNull(index))
+                return null;
+
+            switch (array)
+            {
+                case BooleanArray booleanArray:
+                    return booleanArray.GetValue(index);
+                case Int8Array int8Array:
+                    return int8Array.Values[index];
+                case Int16Array int16Array:
+                    return int16Array.Values[index];
+                case Int32Array int32Array:
+                    return int32Array.Values[index];
+                case Int64Array int64Array:
+                    return int64Array.Values[index];
+                case UInt8Array uint8Array:
+                    return uint8Array.Values[index];
+                case UInt16Array uint16Array:
+                    return uint16Array.Values[index];
+                case UInt32Array uint32Array:
+                    return uint32Array.Values[index];
+                case UInt64Array uint64Array:
+                    return uint64Array.Values[index];
+                case HalfFloatArray halfFloatArray:
+                    return (double)halfFloatArray.Values[index];
+                case FloatArray floatArray:
+                    return floatArray.Values[index];
+                case DoubleArray doubleArray:
+                    return doubleArray.Values[index];
+                case StringArray stringArray:
+                    return stringArray.GetString(index, Encoding.UTF8);
+                case LargeStringArray largeStringArray:
+                    return largeStringArray.GetString(index, Encoding.UTF8);
+                case StringViewArray stringViewArray:
+                    return stringViewArray.GetString(index, Encoding.UTF8);
+                case BinaryArray binaryArray:
+                    return Convert.ToBase64String(binaryArray.GetBytes(index));
+                case LargeBinaryArray largeBinaryArray:
+                    return Convert.ToBase64String(largeBinaryArray.GetBytes(index));
+                case BinaryViewArray binaryViewArray:
+                    return Convert.ToBase64String(binaryViewArray.GetBytes(index));
+                case Decimal128Array decimal128Array:
+                    return decimal128Array.GetValue(index);
+                case Decimal256Array decimal256Array:
+                    return decimal256Array.GetString(index);
+                case Decimal32Array decimal32Array:
+                    return decimal32Array.GetValue(index);
+                case Decimal64Array decimal64Array:
+                    return decimal64Array.GetValue(index);
+                case TimestampArray timestampArray:
+                    return FormatArrowTimestamp(timestampArray.Values[index], dataType);
+                case TimestampWithOffsetArray timestampWithOffsetArray:
+                    return timestampWithOffsetArray.GetValue(index)?.ToString(
+                        "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                case Date32Array date32Array:
+                    return DateTime.SpecifyKind(
+                        DateTime.UnixEpoch.AddDays(date32Array.Values[index]),
+                        DateTimeKind.Unspecified).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                case Date64Array date64Array:
+                    return DateTime.SpecifyKind(
+                        DateTime.UnixEpoch.AddMilliseconds(date64Array.Values[index]),
+                        DateTimeKind.Unspecified).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                case Time32Array time32Array:
+                    return TimeSpan.FromSeconds(time32Array.Values[index]).ToString();
+                case Time64Array time64Array:
+                    return TimeSpan.FromMicroseconds(time64Array.Values[index]).ToString();
+                case DictionaryArray dictionaryArray:
+                    return GetDictionaryValue(dictionaryArray, index, dataType);
+                default:
+                    return array.ToString();
+            }
+        }
+
+        private static object? GetDictionaryValue(DictionaryArray array, int index, IArrowType dataType)
+        {
+            var indices = array.Indices;
+            if (indices.IsNull(index))
+                return null;
+
+            var physical = indices switch
+            {
+                Int8Array a => (int)a.Values[index],
+                Int16Array a => (int)a.Values[index],
+                Int32Array a => a.Values[index],
+                Int64Array a => (int)a.Values[index],
+                UInt8Array a => (int)a.Values[index],
+                UInt16Array a => (int)a.Values[index],
+                UInt32Array a => (int)a.Values[index],
+                UInt64Array a => (int)a.Values[index],
+                _ => -1
+            };
+            if (physical < 0)
+                return null;
+
+            var valueType = (dataType as DictionaryType)?.ValueType
+                ?? throw new InvalidOperationException("Missing dictionary value type.");
+            return GetArrowValue(array.Dictionary, physical, valueType);
+        }
+
+        private static string FormatArrowTimestamp(long value, IArrowType dataType)
+        {
+            var unit = (dataType as TimestampType)?.Unit ?? TimeUnit.Microsecond;
+            long ticks;
+            switch (unit)
+            {
+                case TimeUnit.Second:
+                    ticks = checked(value * TimeSpan.TicksPerSecond);
+                    break;
+                case TimeUnit.Millisecond:
+                    ticks = checked(value * TimeSpan.TicksPerMillisecond);
+                    break;
+                case TimeUnit.Microsecond:
+                    ticks = checked(value * 10);
+                    break;
+                default:
+                    ticks = value / 100;
+                    break;
+            }
+            var timestamp = new DateTime(DateTime.UnixEpoch.Ticks + ticks, DateTimeKind.Unspecified);
+            return timestamp.Ticks % TimeSpan.TicksPerSecond == 0
+                ? timestamp.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+                : timestamp.ToString("yyyy-MM-dd HH:mm:ss.ffffff", CultureInfo.InvariantCulture);
+        }
+
+        private static object? NormalizeLoadedValue(object? value) => value switch
+        {
+            null => null,
+            string s => s,
+            ReadOnlyMemory<char> chars => chars.ToString(),
+            ReadOnlyMemory<byte> bytes => Convert.ToBase64String(bytes.Span),
+            byte[] bytes => Convert.ToBase64String(bytes),
+            DateTime dateTime => dateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            DateTimeOffset dateTimeOffset => dateTimeOffset.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            bool => value,
+            int or long or short or byte or sbyte or uint or ulong or ushort or float or double or decimal => value,
+            _ => Convert.ToString(value, CultureInfo.InvariantCulture)
+        };
+
+        private async Task<List<Row>> ParsePbixAsync(byte[] bytes, CancellationToken cancellationToken)
+        {
+            var script = FindPbixScript();
+            if (script == null)
+            {
+                throw new AiException(
+                    $"Failed to read the uploaded file: PBIX bridge script is missing. Expected ai/pbix_extract.py. " +
+                    "Ensure Python and pbixray are installed, or set PYTHON_PATH.",
+                    StatusCodes.Status400BadRequest);
+            }
+
+            var python = _configuration["PYTHON_PATH"];
+            if (string.IsNullOrWhiteSpace(python)) python = "python";
+
+            var tempPath = Path.Combine(Path.GetTempPath(), $"analysis-{Guid.NewGuid():N}.pbix");
+            try
+            {
+                await File.WriteAllBytesAsync(tempPath, bytes, cancellationToken);
+                var (stdout, stderr, exitCode) = await RunPythonAsync(
+                    python,
+                    new[] { script, tempPath },
+                    120_000,
+                    cancellationToken);
+
+                if (exitCode != 0)
+                {
+                    var detail = stderr.Trim();
+                    if (detail.Length == 0) detail = $"PBIX process exited with code {exitCode}";
+                    throw new AiException(
+                        $"Failed to read the uploaded file: {detail}",
+                        StatusCodes.Status400BadRequest);
+                }
+
+                return ParseJson(stdout.Trim());
+            }
+            catch (AiException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new AiException(
+                    $"Failed to read the uploaded file: {ex.Message}",
+                    StatusCodes.Status400BadRequest,
+                    ex);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        private string? FindPbixScript()
+        {
+            var candidates = new[]
+            {
+                Path.Combine(_environment.ContentRootPath, "ai", "pbix_extract.py"),
+                Path.Combine(AppContext.BaseDirectory, "pbix_extract.py"),
+                Path.Combine(AppContext.BaseDirectory, "..", "..", "ai", "pbix_extract.py")
+            };
+            return candidates.Select(Path.GetFullPath).FirstOrDefault(File.Exists);
+        }
+
+        private static async Task<(string Stdout, string Stderr, int ExitCode)> RunPythonAsync(
+            string command, string[] args, int timeoutMs, CancellationToken cancellationToken)
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = command,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            foreach (var argument in args)
+                startInfo.ArgumentList.Add(argument);
+
+            using var process = new Process { StartInfo = startInfo };
+            if (!process.Start())
+                throw new InvalidOperationException($"Could not start '{command}'.");
+
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(timeoutMs);
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                throw new TimeoutException($"PBIX extraction timed out after {timeoutMs}ms");
+            }
+
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
+            return (stdout, stderr, process.ExitCode);
         }
 
         private static List<Row> ParseDelimited(string text, char delimiter)

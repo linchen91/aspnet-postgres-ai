@@ -1,3 +1,4 @@
+using aspnet_postgres_ai.Grpc;
 using aspnet_postgres_ai.Middleware;
 using aspnet_postgres_ai.Models;
 using aspnet_postgres_ai.Services;
@@ -71,7 +72,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
 
         // Browser EventSource clients cannot set Authorization headers, so the
-        // live events stream also accepts the JWT via ?token= like FastAPI.
+        // live events stream also accepts the JWT via ?token=.
         options.Events = new JwtBearerEvents
         {
             OnMessageReceived = context =>
@@ -100,6 +101,8 @@ builder.Services.AddHttpClient(NewsService.HttpClientName, client =>
 });
 builder.Services.AddSingleton<NewsService>();
 builder.Services.AddSingleton<EventsBroadcaster>();
+builder.Services.AddSingleton<EventsService>();
+builder.Services.AddSingleton<MetricsService>();
 
 // LLM (OpenAI-compatible) and web-search clients for the AI search pipeline.
 builder.Services.AddHttpClient(LlmService.HttpClientName, client =>
@@ -177,6 +180,11 @@ else
 
 app.UseCors("Frontend");
 
+app.UseWebSockets();
+
+// Prometheus metrics (route-template labels), exposed at GET /metrics.
+app.UseMiddleware<MetricsMiddleware>();
+
 // One API I/O line per request (method, path, status, duration, textual bodies).
 app.UseMiddleware<ApiIoLoggingMiddleware>();
 
@@ -186,4 +194,47 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-app.Run();
+app.MapGet("/metrics", (MetricsService metrics) =>
+    Results.Content(metrics.Render(), "text/plain; version=0.0.4; charset=utf-8"));
+
+// Pre-warm the traffic news cache in the background so startup is not blocked
+// when BR.de is slow or unreachable (matching the Python app's preload_cache).
+_ = Task.Run(async () =>
+{
+    try
+    {
+        var news = app.Services.GetRequiredService<NewsService>();
+        await news.PreloadAsync(CancellationToken.None);
+    }
+    catch (Exception ex)
+    {
+        var logger = app.Services.GetRequiredService<ILogger<Program>>();
+        logger.LogWarning(ex, "Traffic cache pre-warm failed - first request will fetch live");
+    }
+});
+
+var grpcHost = Environment.GetEnvironmentVariable("GRPC_HOST")
+    ?? builder.Configuration["GRPC_HOST"]
+    ?? GrpcServerHost.DefaultHost;
+var grpcPort = GrpcServerHost.DefaultPort;
+var configuredGrpcPort = Environment.GetEnvironmentVariable("GRPC_PORT")
+    ?? builder.Configuration["GRPC_PORT"];
+if (!string.IsNullOrWhiteSpace(configuredGrpcPort) && int.TryParse(configuredGrpcPort, out var parsedGrpcPort))
+{
+    grpcPort = parsedGrpcPort;
+}
+
+var grpcApp = GrpcServerHost.Build(app.Services, grpcHost, grpcPort);
+await grpcApp.StartAsync();
+var startupLogger = app.Services.GetRequiredService<ILogger<Program>>();
+startupLogger.LogInformation("gRPC server listening on {Host}:{Port}", grpcHost, grpcPort);
+
+try
+{
+    await app.RunAsync();
+}
+finally
+{
+    await grpcApp.StopAsync(TimeSpan.FromSeconds(5));
+    await grpcApp.DisposeAsync();
+}

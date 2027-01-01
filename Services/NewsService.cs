@@ -54,6 +54,24 @@ namespace aspnet_postgres_ai.Services
             return data;
         }
 
+        /// <summary>
+        /// Pre-warms the two-minute traffic cache at startup so the first request
+        /// is served instantly, mirroring the Python reference app's preload_cache.
+        /// Failures are logged and ignored; the first request will fetch live.
+        /// </summary>
+        public async Task PreloadAsync(CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var data = await GetAsync(force: true, cancellationToken);
+                _logger.LogInformation("Traffic cache pre-warmed: {Count} messages", data.Total);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Traffic cache pre-warm failed - first request will fetch live");
+            }
+        }
+
         private async Task<NewsResponseDto> FetchLiveAsync(CancellationToken cancellationToken)
         {
             var client = _httpClientFactory.CreateClient(HttpClientName);
